@@ -42,6 +42,17 @@ Status: Project documentation and portfolio presentation in progress.
 
 More implementation details, workflow diagrams, and setup notes will be added as the project is documented.
 
+Google Drive Company Knowledge RAG Chatbot
+
+An n8n RAG workflow that indexes company documents from Google Drive, creates Gemini embeddings, stores them in Pinecone, and answers employee questions using retrieved document context.
+
+* Stack: n8n, Google Drive, Gemini, Pinecone.
+* Includes document ingestion for new and updated files, vector search, and a chat-based AI assistant.
+* Adapted from an n8n community template, with setup guidance, safer credential handling, and project-specific configuration.
+* Status: Prepared for configuration; live integration and end-to-end testing remain outstanding.
+
+[View project and workflow](https://github.com/Olatesleem/Olatesleem/tree/main/projects/google-drive-company-knowledge-rag).
+
 What I’m Building
 
 I’m developing a portfolio of practical projects covering:
