@@ -1,0 +1,234 @@
+{
+  "name": "Company Knowledge Base - Document Ingestion",
+  "nodes": [
+    {
+      "parameters": {
+        "pollTimes": {
+          "item": [
+            {
+              "mode": "everyFiveMinutes"
+            }
+          ]
+        },
+        "triggerOn": "specificFolder",
+        "folderToWatch": {
+          "__rl": true,
+          "value": "REPLACE_WITH_DRIVE_FOLDER_ID",
+          "mode": "id"
+        },
+        "event": "fileCreated",
+        "options": {}
+      },
+      "id": "ing-drive-trigger",
+      "name": "New Drive Document",
+      "type": "n8n-nodes-base.googleDriveTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "download",
+        "fileId": {
+          "__rl": true,
+          "value": "={{ $json.id }}",
+          "mode": "id"
+        },
+        "options": {
+          "googleFileConversion": {
+            "conversion": {
+              "docsToFormat": "text/plain"
+            }
+          }
+        }
+      },
+      "id": "ing-drive-download",
+      "name": "Download Source File",
+      "type": "n8n-nodes-base.googleDrive",
+      "typeVersion": 3,
+      "position": [
+        220,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "text",
+        "binaryPropertyName": "data",
+        "options": {}
+      },
+      "id": "ing-extract",
+      "name": "Extract Document Text",
+      "type": "n8n-nodes-base.extractFromFile",
+      "typeVersion": 1,
+      "position": [
+        440,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const text = String($json.text ?? $json.data ?? '').trim();\nif (!text) return [];\nconst source = $json.name || $json.fileName || 'Google Drive document';\nconst fileId = $json.id || $json.fileId || '';\nconst size = 900;\nconst overlap = 120;\nconst out = [];\nfor (let start = 0, part = 0; start < text.length; start += size - overlap, part++) {\n  const chunk = text.slice(start, start + size).trim();\n  if (chunk) out.push({ json: { text: chunk, source, fileId, chunk: part } });\n}\nreturn out;"
+      },
+      "id": "ing-chunk",
+      "name": "Create Searchable Chunks",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-embedding-001:embedContent",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-goog-api-key",
+              "value": "={{ $env.GEMINI_API_KEY }}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ JSON.stringify({ content: { parts: [{ text: $json.text }] }, taskType: 'RETRIEVAL_DOCUMENT' }) }}",
+        "options": {}
+      },
+      "id": "ing-embed",
+      "name": "Generate Document Embedding",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        900,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const original = $('Create Searchable Chunks').item.json;\nconst values = $json.embedding?.values;\nif (!Array.isArray(values)) throw new Error('Embedding response did not contain embedding.values');\nreturn [{ json: { id: `${original.fileId || original.source}-${original.chunk}`, values, metadata: { text: original.text, source: original.source, fileId: original.fileId, chunk: original.chunk } } }];"
+      },
+      "id": "ing-prepare",
+      "name": "Prepare Vector Record",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1120,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.PINECONE_INDEX_HOST + '/vectors/upsert' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Api-Key",
+              "value": "={{ $env.PINECONE_API_KEY }}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ JSON.stringify({ vectors: [{ id: $json.id, values: $json.values, metadata: $json.metadata }], namespace: 'company-knowledge' }) }}",
+        "options": {}
+      },
+      "id": "ing-upsert",
+      "name": "Store in Vector Index",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1360,
+        200
+      ]
+    }
+  ],
+  "connections": {
+    "New Drive Document": {
+      "main": [
+        [
+          {
+            "node": "Download Source File",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Download Source File": {
+      "main": [
+        [
+          {
+            "node": "Extract Document Text",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract Document Text": {
+      "main": [
+        [
+          {
+            "node": "Create Searchable Chunks",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create Searchable Chunks": {
+      "main": [
+        [
+          {
+            "node": "Generate Document Embedding",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Generate Document Embedding": {
+      "main": [
+        [
+          {
+            "node": "Prepare Vector Record",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Vector Record": {
+      "main": [
+        [
+          {
+            "node": "Store in Vector Index",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  }
+}
