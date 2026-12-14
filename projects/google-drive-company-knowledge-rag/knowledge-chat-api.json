@@ -1,0 +1,254 @@
+{
+  "name": "Company Knowledge Assistant - Retrieval API",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "company-knowledge-query",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "chat-webhook",
+      "name": "Receive Question",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        260
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const question = String($json.body?.question ?? $json.question ?? '').trim();\nif (!question) throw new Error('Provide a non-empty question in the question field.');\nreturn [{ json: { question } }];"
+      },
+      "id": "chat-validate",
+      "name": "Validate Question",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        260
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-embedding-001:embedContent",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-goog-api-key",
+              "value": "={{ $env.GEMINI_API_KEY }}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ JSON.stringify({ content: { parts: [{ text: $('Validate Question').item.json.question }] }, taskType: 'RETRIEVAL_QUERY' }) }}",
+        "options": {}
+      },
+      "id": "chat-embed",
+      "name": "Embed Question",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        440,
+        260
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.PINECONE_INDEX_HOST + '/query' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Api-Key",
+              "value": "={{ $env.PINECONE_API_KEY }}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ JSON.stringify({ vector: $json.embedding.values, topK: 5, includeMetadata: true, namespace: 'company-knowledge' }) }}",
+        "options": {}
+      },
+      "id": "chat-search",
+      "name": "Retrieve Relevant Passages",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        680,
+        260
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const question = $('Validate Question').item.json.question;\nconst matches = $json.matches || [];\nconst context = matches.map((m, i) => `[${i+1}] Source: ${m.metadata?.source || 'Unknown'}\\n${m.metadata?.text || ''}`).filter(Boolean).join('\\n\\n');\nreturn [{ json: { question, context, sources: matches.map(m => m.metadata?.source).filter(Boolean) } }];"
+      },
+      "id": "chat-context",
+      "name": "Build Grounded Context",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        920,
+        260
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-goog-api-key",
+              "value": "={{ $env.GEMINI_API_KEY }}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ JSON.stringify({ system_instruction: { parts: [{ text: 'You are a company knowledge assistant. Answer only from the supplied retrieved passages. If the passages do not support an answer, say that the knowledge base does not contain enough information. Do not invent policies, facts, prices, or procedures. Mention source filenames where useful.' }] }, contents: [{ role: 'user', parts: [{ text: 'Question: ' + $json.question + '\\n\\nRetrieved passages:\\n' + ($json.context || '[No matching passages found]') }] }] }) }}",
+        "options": {}
+      },
+      "id": "chat-answer",
+      "name": "Generate Evidence-Based Answer",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1160,
+        260
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const answer = $json.candidates?.[0]?.content?.parts?.map(p => p.text || '').join('\\n').trim() || 'I could not generate an answer from the available material.';\nreturn [{ json: { answer, grounding: 'Retrieved company knowledge base', generatedAt: new Date().toISOString() } }];"
+      },
+      "id": "chat-format",
+      "name": "Format Response",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1380,
+        260
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json }}",
+        "options": {}
+      },
+      "id": "chat-response",
+      "name": "Return Answer",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1600,
+        260
+      ]
+    }
+  ],
+  "connections": {
+    "Receive Question": {
+      "main": [
+        [
+          {
+            "node": "Validate Question",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Question": {
+      "main": [
+        [
+          {
+            "node": "Embed Question",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Embed Question": {
+      "main": [
+        [
+          {
+            "node": "Retrieve Relevant Passages",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Retrieve Relevant Passages": {
+      "main": [
+        [
+          {
+            "node": "Build Grounded Context",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Grounded Context": {
+      "main": [
+        [
+          {
+            "node": "Generate Evidence-Based Answer",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Generate Evidence-Based Answer": {
+      "main": [
+        [
+          {
+            "node": "Format Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Response": {
+      "main": [
+        [
+          {
+            "node": "Return Answer",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  }
+}
