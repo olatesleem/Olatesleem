@@ -1,56 +1,65 @@
-# Google Drive Company Knowledge RAG Chatbot
+# Company Knowledge Assistant
 
-An n8n workflow that turns documents stored in a dedicated Google Drive folder into a searchable knowledge base. Employees can ask questions through an n8n chat interface, and the AI retrieves relevant document content before answering.
+A document-grounded knowledge assistant built with n8n. It indexes approved files from Google Drive, retrieves relevant passages from a vector database, and returns answers grounded in those passages.
 
-## What it does
+## Design
 
-- Watches a selected Google Drive folder for newly created and updated files.
-- Downloads changed files and processes their content.
-- Splits documents into chunks and creates Gemini embeddings.
-- Stores vectors in Pinecone.
-- Provides a chat interface backed by an AI Agent and vector-store retrieval.
-- Uses conversation memory to support follow-up questions.
+This implementation is split into two independently deployable workflows:
 
-## Stack
+1. **Document ingestion** — detects new files in a designated Google Drive folder, downloads and extracts text, creates overlapping chunks, generates embeddings, and stores records in Pinecone.
+2. **Knowledge query API** — accepts a question through a webhook, embeds the question, retrieves the closest passages, sends the evidence to Gemini, and returns a structured answer.
 
-- n8n
-- Google Drive OAuth2
-- Google Gemini chat model and embeddings
-- Pinecone vector database
-- n8n LangChain nodes
+## Components
 
-## Workflow architecture
+- n8n for orchestration
+- Google Drive for the source document repository
+- Google Gemini Embedding API for document and query vectors
+- Pinecone for vector storage and similarity search
+- Google Gemini generation API for evidence-grounded responses
 
-**Ingestion:** Google Drive triggers → download file → document loader → recursive text splitter → Gemini embeddings → Pinecone.
+## Repository files
 
-**Question answering:** Chat trigger → AI Agent → vector-store tool → Pinecone retrieval with Gemini embeddings and chat model → response.
+- `document-ingestion.json` — workflow for indexing new Google Drive files.
+- `knowledge-chat-api.json` — webhook workflow for question answering.
 
-## Setup
+## Configuration
 
-1. Import `workflow.json` into your n8n instance.
-2. Add your own Google Drive OAuth2 credentials to both trigger nodes and the download node.
-3. Replace the placeholder folder ID in both triggers with the ID of your dedicated Drive folder.
-4. Add your own Google Gemini credentials to the chat model and embedding nodes.
-5. Add your own Pinecone credentials to both vector-store nodes.
-6. Create a Pinecone index named `company-documents`. Confirm its vector dimensions and metric are compatible with the selected embedding model.
-7. Check that the Gemini model names and node versions are supported by your n8n installation.
-8. Test with non-sensitive sample files, verify retrieval and answers, and only then enable the workflow.
+Set these environment variables in the n8n runtime:
 
-## Security notes
+- `GEMINI_API_KEY` — Google AI API key.
+- `PINECONE_API_KEY` — Pinecone API key.
+- `PINECONE_INDEX_HOST` — HTTPS host for the target Pinecone index, without a trailing slash.
 
-- Credentials and account identifiers are not included in this export.
-- Do not commit API keys, OAuth tokens, customer documents, or private Drive identifiers.
-- Documents are sent to the configured Google Gemini and Pinecone services. Review data-handling terms and obtain the document owner's approval before processing confidential or personal information.
-- The workflow is exported inactive and has not been represented as tested against a live integration environment.
+Also configure a Google Drive OAuth2 credential on the trigger and download nodes, and select the same restricted folder in the trigger.
 
-## Attribution and scope
+Create a Pinecone index compatible with the dimensions returned by the selected Gemini embedding model. The ingestion and query workflows must use the same index and namespace (`company-knowledge`). Confirm the model names, API request formats, and n8n node versions against the services available in your environment before production use.
 
-This portfolio project is an adapted implementation of the n8n community template **“RAG chatbot for company documents using Google Drive and Gemini”** by **Mihai Farcas** (workflow 2753).
+## Deploy and test
 
-Original: https://n8n.io/workflows/2753-rag-chatbot-for-company-documents-using-google-drive-and-gemini/
+1. Import both JSON files into n8n.
+2. Configure the Google Drive credential and folder selection.
+3. Configure the three environment variables and restart n8n if required.
+4. Test ingestion with a small, non-sensitive text document.
+5. Confirm vectors appear in the `company-knowledge` namespace.
+6. Activate the ingestion workflow.
+7. Activate the query workflow and send a POST request to its production webhook URL with JSON such as:
 
-The adaptation removes template-specific credential references and folder identifiers, changes the assistant instructions and vector index configuration, and adds project documentation and setup guidance. The original template author is credited; this portfolio entry does not claim the underlying RAG pattern or original template as wholly original work.
+```json
+{ "question": "What does the employee handbook say about annual leave?" }
+```
+
+The response contains an `answer`, a grounding label, and a generation timestamp.
+
+## Reliability and security
+
+- Both workflows are exported inactive.
+- Credentials are supplied through runtime configuration, not embedded in the exported files.
+- Use a dedicated Drive folder and grant only the access required.
+- Review data-handling terms before sending confidential or personal documents to external AI and vector services.
+- The example uses a basic file-created trigger. If existing files must be indexed, run a separate initial backfill or adjust the trigger strategy.
+- Re-index or delete stale vectors when source documents are replaced or removed. The current example does not implement automatic deletion or deduplication across changed files.
+- Validate file types and size limits, add retries and error handling, and test retrieval quality before production deployment.
 
 ## Current status
 
-**Documented and prepared for configuration.** Live credentials, model compatibility, ingestion, retrieval quality, and end-to-end execution still need to be configured and tested.
+**Implementation prepared; integration testing remains.** The workflows require credentials, environment configuration, service compatibility checks, and end-to-end testing in a live n8n instance.
